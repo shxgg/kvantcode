@@ -1,8 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   useEffect,
-  createContext,
-  useContext,
   useCallback,
   useState,
   useRef,
@@ -17,8 +15,9 @@ import {
   usePasswordRecoveryState,
 } from "@/integrations/supabase/password-recovery";
 import logoIcon from "@/assets/branding/kvantcode-icon-512.png";
-import { LayoutDashboard, Columns3, ListTodo, CalendarDays, Users, UserPlus, Wallet, Activity, Sun, Moon } from "lucide-react";
-import "@/panel.css";
+import { LayoutDashboard, Columns3, ListTodo, CalendarDays, Users, UserPlus, Wallet, Activity } from "lucide-react";
+import { PanelAppearance, PanelBrand, PanelThemeToggle } from "@/panel-appearance";
+import { meetingJoinUrl } from "@/meeting-link";
 
 export const Route = createFileRoute("/panel")({
   ssr: false,
@@ -137,41 +136,8 @@ type DashboardData = {
   recentActivity: DashboardActivity[];
 };
 
-type PanelTheme = "light" | "dark";
-const PanelThemeContext = createContext<{ theme: PanelTheme; toggle: () => void }>({ theme: "light", toggle: () => {} });
-
 function PanelPage() {
-  const [theme, setTheme] = useState<PanelTheme>(() => {
-    try { return typeof window !== "undefined" && window.localStorage.getItem("kvant-panel-theme") === "dark" ? "dark" : "light"; }
-    catch { return "light"; }
-  });
-  const toggle = () => setTheme((current) => current === "light" ? "dark" : "light");
-  useEffect(() => {
-    try { window.localStorage.setItem("kvant-panel-theme", theme); } catch { /* El tema sigue funcionando sin almacenamiento. */ }
-  }, [theme]);
-  return <PanelThemeContext.Provider value={{ theme, toggle }}>
-    <div className={"panel-workspace" + (theme === "dark" ? " dark" : "")} data-theme={theme}>
-      <PanelPageContent />
-    </div>
-  </PanelThemeContext.Provider>;
-}
-
-function PanelThemeToggle() {
-  const { theme, toggle } = useContext(PanelThemeContext);
-  const Icon = theme === "light" ? Moon : Sun;
-  return <button type="button" className={btnGhost + " inline-flex items-center gap-2"}
-    onClick={toggle} aria-label={theme === "light" ? "Cambiar a tema oscuro" : "Cambiar a tema claro"}>
-    <Icon size={16} aria-hidden="true" />{theme === "light" ? "Tema oscuro" : "Tema claro"}
-  </button>;
-}
-
-function PanelBrand({ reseller = false }: { reseller?: boolean }) {
-  return <div className="flex items-center gap-3">
-    <span className="panel-brand-icon"><img src={logoIcon} alt="" className="h-9 w-9 object-contain" /></span>
-    <div><span className="block text-xl font-semibold tracking-tight">kvant<span className="text-accent">code</span></span>
-      <span className="block text-xs text-muted-foreground">{reseller ? "Portal de revendedores" : "Espacio de trabajo"}</span>
-    </div>
-  </div>;
+  return <PanelAppearance><PanelPageContent /></PanelAppearance>;
 }
 
 function PanelPageContent() {
@@ -543,6 +509,49 @@ function PanelShell({
 /* =========================================================
    MÓDULO TAREAS
    ========================================================= */
+
+type TaskWatchDatabase = {
+  public: { Tables: Record<never, never>; Views: Record<never, never>; Functions: {
+    kvant_task_following: { Args: { p_task_id: string }; Returns: boolean };
+    kvant_task_follow: { Args: { p_task_id: string; p_follow: boolean }; Returns: boolean };
+  } };
+};
+const taskWatchClient = supabase as unknown as SupabaseClient<TaskWatchDatabase>;
+function TaskFollowControl({ taskId }: { taskId: string }) {
+  const [following, setFollowing] = useState(false);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  const lock = useRef(false);
+  useEffect(() => {
+    let active = true;
+    setBusy(true);
+    void (async () => {
+      try {
+        const { data, error } = await taskWatchClient.rpc("kvant_task_following", { p_task_id: taskId });
+        if (error) throw error;
+        if (active) setFollowing(data === true);
+      } catch { if (active) setError("No pudimos consultar el seguimiento. Actualizá la tarea."); }
+      finally { if (active) setBusy(false); }
+    })();
+    return () => { active = false; };
+  }, [taskId]);
+  const toggle = async () => {
+    if (lock.current) return;
+    lock.current = true; setBusy(true); setError("");
+    try {
+      const { data, error } = await taskWatchClient.rpc("kvant_task_follow", { p_task_id: taskId, p_follow: !following });
+      if (error) throw error;
+      setFollowing(data === true);
+    } catch { setError("No pudimos confirmar el seguimiento. Actualizá la tarea."); }
+    finally { lock.current = false; setBusy(false); }
+  };
+  return <span className="inline-flex flex-col items-start gap-1">
+    <button type="button" className={btnGhost} disabled={busy} aria-pressed={following} onClick={() => void toggle()}>
+      {busy ? "Consultando…" : following ? "Dejar de seguir" : "Seguir tarea"}
+    </button>
+    {error && <span role="alert" className="max-w-xs text-xs text-red-400">{error}</span>}
+  </span>;
+}
 
 type PanelTask = {
   id: string;
@@ -1469,6 +1478,7 @@ function TasksModule({
                 </span>
               </div>
               <div className="flex flex-wrap gap-2">
+                <TaskFollowControl key={selectedTask.id} taskId={selectedTask.id} />
                 <button type="button" className={btnGhost} disabled={detailBusy} onClick={closeTaskDetail}>Cerrar detalle</button>
                 {canUpdate(selectedTask) && !editing && <button type="button" className={btn} onClick={() => openTaskEdit(selectedTask)}>Editar tarea</button>}
               </div>
@@ -4481,6 +4491,7 @@ function ResellerTasks() {
         <ul className="space-y-4">
           {visibleTasks.map((task) => <li key={task.id} className="rounded-xl border border-border bg-card p-5 [overflow-wrap:anywhere]">
             <h2 className="text-lg font-semibold">{task.title}</h2>
+            <TaskFollowControl taskId={task.id} />
             <p className="mt-2 whitespace-pre-wrap text-sm">{task.description}</p>
             <p className="my-3 text-sm text-muted-foreground">Prioridad {task.priority} · Vencimiento {formatDate(task.due_date)}</p>
             <label className="block text-sm">Estado de {task.title}
@@ -4626,6 +4637,13 @@ function AgendaCreateForm({ onCreated, onCancel }: {
       return;
     }
 
+    const videoUrl = String(fields.get("videoUrl") ?? "").trim();
+    const details = String(fields.get("details") ?? "").trim();
+    const combinedDetails = [details, videoUrl ? "Videollamada: " + videoUrl : ""].filter(Boolean).join("\n");
+    if ((videoUrl && !meetingJoinUrl("Videollamada: " + videoUrl)) || combinedDetails.length > 4000) {
+      setError("Usá un enlace https válido y hasta 4000 caracteres entre detalles y enlace.");
+      return;
+    }
     saveLock.current = true;
     setSaving(true);
     setError("");
@@ -4633,7 +4651,7 @@ function AgendaCreateForm({ onCreated, onCancel }: {
       const payload = {
         p_kind: kind,
         p_title: title,
-        p_details: String(fields.get("details") ?? "").trim(),
+        p_details: combinedDetails,
         p_starts_at: startsAt.toISOString(),
         p_ends_at: endsAt.toISOString(),
         p_invitees: [...invitees].sort(),
@@ -4690,7 +4708,11 @@ function AgendaCreateForm({ onCreated, onCancel }: {
             </span>
           </div>
         </div>
-        <label className="block text-sm">Lugar, enlace o detalles
+        <label className="block text-sm">Enlace de videollamada (opcional)
+          <input name="videoUrl" type="url" placeholder="https://meet.google.com/..." maxLength={2048} className={input + " mt-1"} />
+          <span className="mt-1 block text-xs text-muted-foreground">Pegá el enlace de Meet, Teams, Zoom u otra videollamada.</span>
+        </label>
+        <label className="block text-sm">Lugar o detalles
           <textarea name="details" maxLength={4000} className={input + " mt-1 min-h-20"} />
         </label>
         <fieldset className="rounded-lg border border-border p-3">
@@ -4858,6 +4880,7 @@ function AgendaModule({ role }: { role: PanelRole | "reseller" }) {
               </p>
               <p className="text-sm text-muted-foreground">Organiza {meeting.organizer_name}</p>
               {meeting.details && <p className="whitespace-pre-wrap text-sm">{meeting.details}</p>}
+              {meetingJoinUrl(meeting.details) && <a className={btn + " w-fit"} href={meetingJoinUrl(meeting.details)!} target="_blank" rel="noopener noreferrer">Unirse a videollamada</a>}
               {meeting.my_response && (
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="mr-2 text-sm">Tu respuesta · {agendaResponses[meeting.my_response]}</span>
