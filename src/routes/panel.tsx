@@ -563,6 +563,14 @@ function isTaskFinalized(status: string | null): boolean {
   return status === "hecha" || status === "cerrada" || status === "cerrado";
 }
 
+type TaskScope = "active" | "closed" | "all";
+
+function taskMatchesScope(status: string | null, scope: TaskScope): boolean {
+  if (scope === "all") return true;
+  if (scope === "closed") return isTaskFinalized(status);
+  return status === "pendiente" || status === "en_curso";
+}
+
 const taskStates = [
   { value: "pendiente", label: "Pendiente", badge: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300" },
   { value: "en_curso", label: "En curso", badge: "border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300" },
@@ -976,8 +984,7 @@ function TasksModule({
   const lock = useRef(false);
   const [view, setView] = useState(initialView);
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
-  const [showCompleted, setShowCompleted] = useState(false);
+  const [taskScope, setTaskScope] = useState<TaskScope>("active");
   const [priorityFilter, setPriorityFilter] = useState("");
   const [assigneeFilter, setAssigneeFilter] = useState("");
   const [sortBy, setSortBy] = useState("due");
@@ -1313,11 +1320,9 @@ function TasksModule({
     }
   };
 
-  const includeCompleted = showCompleted || isTaskFinalized(statusFilter);
   const visibleTasks = tasks.filter((task) =>
-    (includeCompleted || !isTaskFinalized(task.status)) &&
+    taskMatchesScope(task.status, taskScope) &&
     (!search.trim() || (task.title + " " + (task.description ?? "")).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) &&
-    (!statusFilter || task.status === statusFilter) &&
     (!priorityFilter || task.priority === priorityFilter) &&
     (!assigneeFilter || (assigneeFilter === "unassigned" ? !task.assigned_to : task.assigned_to === assigneeFilter))
   ).sort((a, b) => {
@@ -1419,8 +1424,8 @@ function TasksModule({
           <input type="search" className={input + " mt-1"} value={search} placeholder="Asunto o descripción" onChange={(event) => setSearch(event.target.value)} />
         </label>
         <label className="text-xs text-muted-foreground">Estado
-          <select className={input + " mt-1"} value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
-            <option value="">Todos</option>{taskStates.map((state) => <option key={state.value} value={state.value}>{state.label}</option>)}
+          <select aria-label="Filtrar tareas" className={input + " mt-1"} value={taskScope} onChange={(event) => setTaskScope(event.target.value as TaskScope)}>
+            <option value="active">Activas</option><option value="closed">Cerradas</option><option value="all">Todas</option>
           </select>
         </label>
         <label className="text-xs text-muted-foreground">Prioridad
@@ -1441,15 +1446,9 @@ function TasksModule({
             <option value="priority">Mayor prioridad</option><option value="created">Más recientes</option>
           </select>
         </label>
-        <button type="button" className={btnGhost} onClick={() => { setSearch(""); setStatusFilter(""); setPriorityFilter(""); setAssigneeFilter(""); setSortBy("due"); setShowCompleted(false); }}>Limpiar filtros</button>
+        <button type="button" className={btnGhost} onClick={() => { setSearch(""); setTaskScope("active"); setPriorityFilter(""); setAssigneeFilter(""); setSortBy("due"); }}>Limpiar filtros</button>
       </div>
-      <label className="mb-5 flex w-fit items-center gap-2 text-sm">
-        <input type="checkbox" checked={includeCompleted} onChange={(event) => {
-          setShowCompleted(event.target.checked);
-          if (!event.target.checked && isTaskFinalized(statusFilter)) setStatusFilter("");
-        }} />Mostrar tareas finalizadas
-        {!includeCompleted && <span className="text-xs text-muted-foreground">({tasks.filter((task) => isTaskFinalized(task.status)).length} ocultas)</span>}
-      </label>
+
       {selectedTask && (
         <dialog
           ref={detailRef}
@@ -4416,7 +4415,7 @@ function ResellerTaskComments({ taskId }: { taskId: string }) {
 
 function ResellerTasks() {
   const [tasks, setTasks] = useState<ResellerTask[]>([]);
-  const [showCompleted, setShowCompleted] = useState(false);
+  const [taskScope, setTaskScope] = useState<TaskScope>("active");
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [reload, setReload] = useState(0);
@@ -4462,22 +4461,23 @@ function ResellerTasks() {
     }
   };
 
-  const visibleTasks = tasks.filter((task) => showCompleted || !isTaskFinalized(task.status));
+  const visibleTasks = tasks.filter((task) => taskMatchesScope(task.status, taskScope));
 
   return (
     <ModuleHeader eyebrow="// TAREAS" title="Mis tareas" description="Consultá tus tareas asignadas y compartí el avance con KvantCode.">
       <button type="button" className={btnGhost + " mb-4"} disabled={loading || saving}
         onClick={() => setReload((value) => value + 1)}>Actualizar tareas</button>
-      <label className="mb-4 flex w-fit items-center gap-2 text-sm">
-        <input type="checkbox" checked={showCompleted} onChange={(event) => setShowCompleted(event.target.checked)} />
-        Mostrar tareas finalizadas
-        {!showCompleted && <span className="text-xs text-muted-foreground">({tasks.filter((task) => isTaskFinalized(task.status)).length} ocultas)</span>}
+      <label className="mb-4 block max-w-xs text-sm">Estado
+        <select aria-label="Filtrar tareas" className={input + " mt-1"} value={taskScope}
+          onChange={(event) => setTaskScope(event.target.value as TaskScope)}>
+          <option value="active">Activas</option><option value="closed">Cerradas</option><option value="all">Todas</option>
+        </select>
       </label>
       {error && <p role="alert" className="mb-3 text-sm text-red-400">{error}</p>}
       <p role="status" className="mb-3 text-sm">{notice}</p>
       {loading && tasks.length === 0 ? <p role="status">Cargando tareas…</p> : failed ? (
         <p role="alert">No pudimos cargar tus tareas. Volvé a intentar con Actualizar tareas.</p>
-      ) : visibleTasks.length === 0 ? <p>{tasks.length ? "No tenés tareas pendientes. Podés consultar las finalizadas con la opción de arriba." : "No tenés tareas asignadas."}</p> : (
+      ) : visibleTasks.length === 0 ? <p>{taskScope === "active" ? "No tenés tareas activas." : taskScope === "closed" ? "No tenés tareas cerradas." : "No tenés tareas asignadas."}</p> : (
         <ul className="space-y-4">
           {visibleTasks.map((task) => <li key={task.id} className="rounded-xl border border-border bg-card p-5 [overflow-wrap:anywhere]">
             <h2 className="text-lg font-semibold">{task.title}</h2>
