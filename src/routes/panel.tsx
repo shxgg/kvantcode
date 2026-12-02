@@ -6,6 +6,7 @@ import {
   useCallback,
   useState,
   useRef,
+  useId,
   type FormEvent,
   type ReactNode,
 } from "react";
@@ -558,6 +559,10 @@ type PanelTask = {
 };
 type TaskComment = { id: string; task_id: string; author_id: string; content: string; created_at: string; updated_at: string };
 
+function isTaskFinalized(status: string | null): boolean {
+  return status === "hecha" || status === "cerrada" || status === "cerrado";
+}
+
 const taskStates = [
   { value: "pendiente", label: "Pendiente", badge: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300" },
   { value: "en_curso", label: "En curso", badge: "border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300" },
@@ -972,6 +977,7 @@ function TasksModule({
   const [view, setView] = useState(initialView);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [showCompleted, setShowCompleted] = useState(false);
   const [priorityFilter, setPriorityFilter] = useState("");
   const [assigneeFilter, setAssigneeFilter] = useState("");
   const [sortBy, setSortBy] = useState("due");
@@ -1059,7 +1065,7 @@ function TasksModule({
     void (async () => {
       const { data, error: queryError } = await supabase.from("task_comments")
         .select("id,task_id,author_id,content,created_at,updated_at")
-        .eq("task_id", selectedId).order("created_at", { ascending: true });
+        .eq("task_id", selectedId).order("created_at", { ascending: true }).order("id", { ascending: true });
       if (!active) return;
       if (queryError) setCommentsError(queryError.message);
       else setComments((data ?? []) as TaskComment[]);
@@ -1307,7 +1313,9 @@ function TasksModule({
     }
   };
 
+  const includeCompleted = showCompleted || isTaskFinalized(statusFilter);
   const visibleTasks = tasks.filter((task) =>
+    (includeCompleted || !isTaskFinalized(task.status)) &&
     (!search.trim() || (task.title + " " + (task.description ?? "")).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) &&
     (!statusFilter || task.status === statusFilter) &&
     (!priorityFilter || task.priority === priorityFilter) &&
@@ -1433,8 +1441,15 @@ function TasksModule({
             <option value="priority">Mayor prioridad</option><option value="created">Más recientes</option>
           </select>
         </label>
-        <button type="button" className={btnGhost} onClick={() => { setSearch(""); setStatusFilter(""); setPriorityFilter(""); setAssigneeFilter(""); setSortBy("due"); }}>Limpiar filtros</button>
+        <button type="button" className={btnGhost} onClick={() => { setSearch(""); setStatusFilter(""); setPriorityFilter(""); setAssigneeFilter(""); setSortBy("due"); setShowCompleted(false); }}>Limpiar filtros</button>
       </div>
+      <label className="mb-5 flex w-fit items-center gap-2 text-sm">
+        <input type="checkbox" checked={includeCompleted} onChange={(event) => {
+          setShowCompleted(event.target.checked);
+          if (!event.target.checked && isTaskFinalized(statusFilter)) setStatusFilter("");
+        }} />Mostrar tareas finalizadas
+        {!includeCompleted && <span className="text-xs text-muted-foreground">({tasks.filter((task) => isTaskFinalized(task.status)).length} ocultas)</span>}
+      </label>
       {selectedTask && (
         <dialog
           ref={detailRef}
@@ -1460,7 +1475,7 @@ function TasksModule({
               </div>
             </header>
             {taskFeedback}
-            <div className="grid items-start gap-6 lg:grid-cols-2">
+            <div className="space-y-5">
               <section aria-label="Datos de la tarea" className="min-w-0">
                 {editing ? (
                   <form className="space-y-4" onSubmit={saveTaskEdit}>
@@ -1469,7 +1484,7 @@ function TasksModule({
                     <div className="grid gap-4 sm:grid-cols-2">
                       <label className="block text-sm">Prioridad<select className={input + " mt-1"} value={editPriority} onChange={e => setEditPriority(e.target.value)}>{["baja","media","alta","urgente"].map(v => <option key={v} value={v}>{getPriorityLabel(v)}</option>)}</select></label>
                       <label className="block text-sm">Estado<select className={input + " mt-1"} value={editStatus} onChange={e => setEditStatus(e.target.value)}>{taskStates.map(v => <option key={v.value} value={v.value}>{v.label}</option>)}</select></label>
-                      <label className="block text-sm">Vencimiento<input type="date" lang="es-AR" className={input + " mt-1"} value={editDueDate} onChange={e => setEditDueDate(e.target.value)} /></label>
+                      <label className="block text-sm">Vencimiento<PanelDateInput className={input + " mt-1"} value={editDueDate} onChange={setEditDueDate} /></label>
                       <label className="block text-sm">Responsable{role === "admin" ? <select className={input + " mt-1"} value={editAssignee} onChange={e => setEditAssignee(e.target.value)}><option value="">Sin asignar</option>{profiles.map(p => <option key={p.id} value={p.id}>{p.full_name || p.email || "Usuario"}</option>)}</select> : <span className="mt-1 block">{getProfileName(selectedTask.assigned_to)}</span>}</label>
                     </div>
                     <div className="flex flex-wrap gap-2"><button className={btn} type="submit" disabled={editSaving || !editTitle.trim()}>{editSaving ? "Guardando..." : "Guardar cambios"}</button><button className={btnGhost} type="button" disabled={editSaving} onClick={() => setEditing(false)}>Cancelar</button></div>
@@ -1478,7 +1493,7 @@ function TasksModule({
                   <>
                     <h3 className="mb-2 font-semibold">Descripción</h3>
                     <p className="whitespace-pre-wrap break-words rounded-lg border border-border bg-background/40 p-4 text-sm">{selectedTask.description || "Sin descripción"}</p>
-                    <dl className="my-4 grid gap-3 break-words rounded-lg border border-border p-4 text-sm sm:grid-cols-2">
+                    <dl className="my-4 grid gap-4 break-words rounded-lg border border-border bg-background/40 p-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
                       <div><dt className="text-muted-foreground">Creador</dt><dd>{getProfileName(selectedTask.created_by)}</dd></div>
                       <div><dt className="text-muted-foreground">Responsable</dt><dd>{getProfileName(selectedTask.assigned_to)}</dd></div>
                       <div><dt className="text-muted-foreground">Prioridad</dt><dd>{getPriorityLabel(selectedTask.priority)}</dd></div>
@@ -1490,18 +1505,29 @@ function TasksModule({
                   </>
                 )}
               </section>
-              <section aria-labelledby="task-notes-title" className="min-w-0 border-t border-border pt-5 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
-                <h3 id="task-notes-title" className="mb-3 font-semibold">Historial de notas ({comments.length})</h3>
-                {commentsLoading && <p className="text-sm text-muted-foreground">Cargando notas...</p>}
-                {commentsError && <p role="alert" className="mb-3 text-sm text-red-400">{commentsError}</p>}
-                {!commentsLoading && comments.length === 0 && <p className="mb-4 text-sm text-muted-foreground">Todavía no hay notas para esta tarea.</p>}
-                <div className="space-y-3">{comments.map(comment => <article key={comment.id} className="rounded-lg border border-border p-3"><div className="mb-2 flex flex-wrap justify-between gap-2 text-xs text-muted-foreground"><span>{getProfileName(comment.author_id)}</span><time dateTime={comment.created_at}>{formatDateTime(comment.created_at)}</time></div><p className="whitespace-pre-wrap break-words text-sm">{comment.content}</p></article>)}</div>
-                <form className="mt-4 space-y-3" onSubmit={addTaskComment}><label className="block text-sm">Nueva nota<textarea className={input + " mt-1 min-h-24"} value={commentText} onChange={e => setCommentText(e.target.value)} placeholder="Escribí una actualización o comentario..." required /></label><button className={btn} type="submit" disabled={commentSaving || commentsLoading || !commentText.trim()}>{commentSaving ? "Publicando..." : "Agregar nota"}</button></form>
-              </section>
+
             </div>
             {role === "admin" && (
               <TaskAttachments key={selectedTask.id} taskId={selectedTask.id} onWriteBusyChange={setAttachmentWriting} />
             )}
+              <section aria-labelledby="task-notes-title" className="mt-6 min-w-0 border-t border-border pt-6">
+                <h3 id="task-notes-title" className="mb-3 font-semibold">Historial de notas ({comments.length})</h3>
+                <p className="mb-5 text-sm text-muted-foreground">De la más antigua a la más reciente.</p>
+                {commentsLoading && <p className="text-sm text-muted-foreground">Cargando notas...</p>}
+                {commentsError && <p role="alert" className="mb-3 text-sm text-red-400">{commentsError}</p>}
+                {!commentsLoading && !commentsError && comments.length === 0 && <p className="mb-4 text-sm text-muted-foreground">Todavía no hay notas para esta tarea.</p>}
+                <ol aria-label="Notas en orden cronológico" className="ml-2 space-y-5 border-l-2 border-border">{comments.map((comment, index) => <li key={comment.id} className="relative pl-6">
+                  <span aria-hidden="true" className="absolute -left-[5px] top-5 h-2 w-2 rounded-full bg-accent" />
+                  <article className="rounded-xl border border-border bg-card p-4">
+                    <header className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+                      <span className="font-medium">{getProfileName(comment.author_id)}</span>
+                      <span className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground"><time dateTime={comment.created_at}>{formatDateTime(comment.created_at)}</time><span>#{index + 1}</span></span>
+                    </header>
+                    <p className="whitespace-pre-wrap break-words text-sm">{comment.content}</p>
+                  </article>
+                </li>)}</ol>
+                <form className="mt-4 space-y-3" onSubmit={addTaskComment}><label className="block text-sm">Nueva nota<textarea className={input + " mt-1 min-h-24"} value={commentText} onChange={e => setCommentText(e.target.value)} placeholder="Escribí una actualización o comentario..." required /></label><button className={btn} type="submit" disabled={commentSaving || commentsLoading || !commentText.trim()}>{commentSaving ? "Publicando..." : "Agregar nota"}</button></form>
+              </section>
           </div>
         </dialog>
       )}
@@ -1605,12 +1631,7 @@ function TasksModule({
               <label className="mb-2 block text-sm font-medium">
                 Fecha límite
               </label>
-              <input
-                type="date"
-                value={dueDate}
-                onChange={(event) => setDueDate(event.target.value)}
-                className={input}
-              />
+              <PanelDateInput value={dueDate} onChange={setDueDate} className={input} label="Fecha límite" />
             </div>
           </div>
 
@@ -2065,7 +2086,7 @@ function ExpensesModule() {
           <h2 className="mb-6 mt-1 text-xl font-semibold">{editingExpense ? "Editar gasto" : "Registrar gasto"}</h2>
           <div className="grid gap-5 md:grid-cols-2">
             <div><label className="mb-2 block text-sm font-medium">Fecha *</label>
-              <input type="date" value={spentOn} onChange={(e) => setSpentOn(e.target.value)} className={input} required /></div>
+              <PanelDateInput value={spentOn} onChange={setSpentOn} className={input} label="Fecha del gasto" required /></div>
             <div><label className="mb-2 block text-sm font-medium">Importe *</label>
               <input type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className={input} required /></div>
             <div><label className="mb-2 block text-sm font-medium">Moneda *</label>
@@ -3285,12 +3306,7 @@ function LeadsModule({ role }: { role: PanelRole }) {
               <label className="mb-2 block text-sm font-medium">
                 Próximo seguimiento
               </label>
-              <input
-                type="date"
-                value={nextFollowUp}
-                onChange={(event) => setNextFollowUp(event.target.value)}
-                className={input}
-              />
+              <PanelDateInput value={nextFollowUp} onChange={setNextFollowUp} className={input} label="Próximo seguimiento" />
             </div>
             <div>
               <label className="mb-2 block text-sm font-medium">
@@ -3811,11 +3827,11 @@ function ActivityModule() {
               {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.full_name || profile.email || profile.id}</option>)}
             </select></div>
           <div><label className="mb-1 block text-xs text-muted-foreground">Desde</label>
-            <input type="date" className={input} value={fromDate} max={toDate || undefined}
-              onChange={(e) => updateFilter(setFromDate, e.target.value)} /></div>
+            <PanelDateInput className={input} value={fromDate} max={toDate || undefined} label="Desde"
+              onChange={(value) => updateFilter(setFromDate, value)} /></div>
           <div><label className="mb-1 block text-xs text-muted-foreground">Hasta</label>
-            <input type="date" className={input} value={toDate} min={fromDate || undefined}
-              onChange={(e) => updateFilter(setToDate, e.target.value)} /></div>
+            <PanelDateInput className={input} value={toDate} min={fromDate || undefined} label="Hasta"
+              onChange={(value) => updateFilter(setToDate, value)} /></div>
         </div>
       </div>
       <div className="overflow-hidden rounded-xl border border-border bg-card">
@@ -4018,7 +4034,7 @@ function ResellerLeadForm({ lead, onSaved, onCancel }: {
           </>
         )}
         <label className="block text-sm">Próximo seguimiento
-          <input name="follow-up" type="date" className={input + " mt-1"} defaultValue={lead?.next_follow_up ?? ""} />
+          <PanelDateInput name="follow-up" className={input + " mt-1"} defaultValue={lead?.next_follow_up ?? ""} />
         </label>
         <label className="block text-sm sm:col-span-2">Notas para compartir con KvantCode
           <textarea name="notes" className={input + " mt-1 min-h-20"} maxLength={4000} defaultValue={lead?.reseller_notes ?? ""} />
@@ -4215,7 +4231,7 @@ function ResellerSummary({ leads, leadsLoading, leadsError, onNavigate, onRefres
 
   const now = new Date();
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  const pendingTasks = tasks.filter((task) => task.status !== "hecha");
+  const pendingTasks = tasks.filter((task) => !isTaskFinalized(task.status));
   const overdueTasks = pendingTasks.filter((task) => task.due_date && task.due_date < today);
   const followUps = leads.filter((lead) => lead.can_edit && lead.next_follow_up)
     .sort((a, b) => a.next_follow_up!.localeCompare(b.next_follow_up!));
@@ -4400,6 +4416,7 @@ function ResellerTaskComments({ taskId }: { taskId: string }) {
 
 function ResellerTasks() {
   const [tasks, setTasks] = useState<ResellerTask[]>([]);
+  const [showCompleted, setShowCompleted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [reload, setReload] = useState(0);
@@ -4445,17 +4462,24 @@ function ResellerTasks() {
     }
   };
 
+  const visibleTasks = tasks.filter((task) => showCompleted || !isTaskFinalized(task.status));
+
   return (
     <ModuleHeader eyebrow="// TAREAS" title="Mis tareas" description="Consultá tus tareas asignadas y compartí el avance con KvantCode.">
       <button type="button" className={btnGhost + " mb-4"} disabled={loading || saving}
         onClick={() => setReload((value) => value + 1)}>Actualizar tareas</button>
+      <label className="mb-4 flex w-fit items-center gap-2 text-sm">
+        <input type="checkbox" checked={showCompleted} onChange={(event) => setShowCompleted(event.target.checked)} />
+        Mostrar tareas finalizadas
+        {!showCompleted && <span className="text-xs text-muted-foreground">({tasks.filter((task) => isTaskFinalized(task.status)).length} ocultas)</span>}
+      </label>
       {error && <p role="alert" className="mb-3 text-sm text-red-400">{error}</p>}
       <p role="status" className="mb-3 text-sm">{notice}</p>
       {loading && tasks.length === 0 ? <p role="status">Cargando tareas…</p> : failed ? (
         <p role="alert">No pudimos cargar tus tareas. Volvé a intentar con Actualizar tareas.</p>
-      ) : tasks.length === 0 ? <p>No tenés tareas asignadas.</p> : (
+      ) : visibleTasks.length === 0 ? <p>{tasks.length ? "No tenés tareas pendientes. Podés consultar las finalizadas con la opción de arriba." : "No tenés tareas asignadas."}</p> : (
         <ul className="space-y-4">
-          {tasks.map((task) => <li key={task.id} className="rounded-xl border border-border bg-card p-5 [overflow-wrap:anywhere]">
+          {visibleTasks.map((task) => <li key={task.id} className="rounded-xl border border-border bg-card p-5 [overflow-wrap:anywhere]">
             <h2 className="text-lg font-semibold">{task.title}</h2>
             <p className="mt-2 whitespace-pre-wrap text-sm">{task.description}</p>
             <p className="my-3 text-sm text-muted-foreground">Prioridad {task.priority} · Vencimiento {formatDate(task.due_date)}</p>
@@ -5258,6 +5282,66 @@ function getLocalDateString(date = new Date()) {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+function parsePanelDate(text: string): string | null {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(text.trim());
+  if (!match) return null;
+  const [, day, month, year] = match;
+  if (Number(year) < 1000) return null;
+  const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+  if (date.getUTCFullYear() !== Number(year) || date.getUTCMonth() !== Number(month) - 1 || date.getUTCDate() !== Number(day)) return null;
+  return `${year}-${month}-${day}`;
+}
+
+function panelDateDisplay(iso: string): string {
+  return iso ? iso.split("-").reverse().join("/") : "";
+}
+
+function panelDateError(text: string, min?: string, max?: string): string {
+  if (!text.trim()) return "";
+  const iso = parsePanelDate(text);
+  if (!iso) return "Ingresá una fecha válida en formato dd/mm/yyyy.";
+  if (min && iso < min) return `La fecha debe ser igual o posterior a ${panelDateDisplay(min)}.`;
+  if (max && iso > max) return `La fecha debe ser igual o anterior a ${panelDateDisplay(max)}.`;
+  return "";
+}
+
+function PanelDateInput({ value, defaultValue = "", onChange, name, className, required, min, max, label }: {
+  value?: string;
+  defaultValue?: string;
+  onChange?: (iso: string) => void;
+  name?: string;
+  className?: string;
+  required?: boolean;
+  min?: string | undefined;
+  max?: string | undefined;
+  label?: string;
+}) {
+  const [draft, setDraft] = useState(() => panelDateDisplay(value ?? defaultValue));
+  const [touched, setTouched] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
+  const errorId = useId();
+  const error = panelDateError(draft, min, max);
+  useEffect(() => {
+    if (value !== undefined) setDraft(panelDateDisplay(value));
+  }, [value]);
+  useEffect(() => { field.current?.setCustomValidity(error); }, [error]);
+  const update = (text: string) => {
+    setDraft(text);
+    const message = panelDateError(text, min, max);
+    field.current?.setCustomValidity(message);
+    if (!message) onChange?.(parsePanelDate(text) ?? "");
+  };
+  return <span className="block">
+    <input ref={field} type="text" className={className} value={draft} required={required}
+      aria-label={label} aria-invalid={touched && !!error} aria-describedby={touched && error ? errorId : undefined}
+      placeholder="dd/mm/yyyy" title="Formato: dd/mm/yyyy" maxLength={10} autoComplete="off"
+      onChange={(event) => update(event.target.value)} onBlur={() => setTouched(true)}
+      onInvalid={() => setTouched(true)} />
+    {name && <input type="hidden" name={name} value={parsePanelDate(draft) ?? ""} />}
+    {touched && error && <span id={errorId} role="alert" className="mt-1 block text-xs text-red-400">{error}</span>}
+  </span>;
 }
 
 function formatDate(value: string | null) {
