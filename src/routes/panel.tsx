@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   useEffect,
+  useCallback,
   useState,
   useRef,
   type FormEvent,
@@ -3998,13 +3999,14 @@ function ResellerLeadForm({ lead, onSaved, onCancel }: {
 }
 
 function ResellerPortal() {
-  const [section, setSection] = useState<"prospects" | "agenda">("prospects");
+  const [section, setSection] = useState<ResellerSection>("summary");
   const [leads, setLeads] = useState<ResellerLead[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [reload, setReload] = useState(0);
   const [form, setForm] = useState<"new" | ResellerLead | null>(null);
+  const refreshLeads = useCallback(() => setReload((value) => value + 1), []);
 
   useEffect(() => {
     let active = true;
@@ -4033,12 +4035,17 @@ function ResellerPortal() {
           <button type="button" className={btnGhost} onClick={() => void supabase.auth.signOut()}>Cerrar sesión</button>
         </header>
         <nav aria-label="Portal de revendedores" className="mb-6 flex flex-wrap gap-2">
+          <button type="button" className={btnGhost} aria-current={section === "summary" ? "page" : undefined}
+            disabled={form !== null} onClick={() => setSection("summary")}>Resumen</button>
           <button type="button" className={btnGhost} aria-current={section === "prospects" ? "page" : undefined}
             onClick={() => setSection("prospects")}>Mis prospectos</button>
+          <button type="button" className={btnGhost} aria-current={section === "tasks" ? "page" : undefined}
+            disabled={form !== null} onClick={() => setSection("tasks")}>Mis tareas</button>
           <button type="button" className={btnGhost} aria-current={section === "agenda" ? "page" : undefined}
             disabled={form !== null} onClick={() => setSection("agenda")}>Mi agenda</button>
         </nav>
-        {section === "agenda" ? (
+        {section === "summary" ? <ResellerSummary leads={leads} leadsLoading={loading} leadsError={error}
+          onNavigate={setSection} onRefreshLeads={refreshLeads} /> : section === "tasks" ? <ResellerTasks /> : section === "agenda" ? (
           <>
             <section aria-labelledby="reseller-follow-ups" className="mb-8">
               <h2 id="reseller-follow-ups" className="mb-3 text-xl font-semibold">Seguimientos de prospectos</h2>
@@ -4112,6 +4119,325 @@ function ResellerPortal() {
         )}
       </div>
     </main>
+  );
+}
+
+
+type ResellerSection = "summary" | "prospects" | "agenda" | "tasks";
+
+function ResellerSummary({ leads, leadsLoading, leadsError, onNavigate, onRefreshLeads }: {
+  leads: ResellerLead[];
+  leadsLoading: boolean;
+  leadsError: string;
+  onNavigate: (section: ResellerSection) => void;
+  onRefreshLeads: () => void;
+}) {
+  const [tasks, setTasks] = useState<ResellerTask[]>([]);
+  const [meetings, setMeetings] = useState<AgendaMeeting[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [tasksFailed, setTasksFailed] = useState(false);
+  const [meetingsFailed, setMeetingsFailed] = useState(false);
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    void (async () => {
+      const month = agendaMonthStart();
+      const results = await Promise.allSettled([
+        resellerTasksClient.rpc("kvant_reseller_tasks"),
+        agendaClient.rpc("kvant_agenda_list", {
+          p_from: month.toISOString(), p_to: agendaMonthStart(month, 1).toISOString(),
+        }),
+      ]);
+      if (!active) return;
+      const [taskResult, meetingResult] = results;
+      const taskError = taskResult.status === "rejected" || !!taskResult.value.error;
+      const meetingError = meetingResult.status === "rejected" || !!meetingResult.value.error;
+      setTasksFailed(taskError);
+      setMeetingsFailed(meetingError);
+      setTasks(taskResult.status === "fulfilled" && !taskError ? taskResult.value.data ?? [] : []);
+      setMeetings(meetingResult.status === "fulfilled" && !meetingError ? meetingResult.value.data ?? [] : []);
+      setLoading(false);
+    })();
+    return () => { active = false; };
+  }, [reload]);
+
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      setReload((value) => value + 1);
+      onRefreshLeads();
+    };
+    const timer = window.setInterval(refresh, 60000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [onRefreshLeads]);
+
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const pendingTasks = tasks.filter((task) => task.status !== "hecha");
+  const overdueTasks = pendingTasks.filter((task) => task.due_date && task.due_date < today);
+  const followUps = leads.filter((lead) => lead.can_edit && lead.next_follow_up)
+    .sort((a, b) => a.next_follow_up!.localeCompare(b.next_follow_up!));
+  const dueFollowUps = followUps.filter((lead) => lead.next_follow_up! <= today);
+  const futureMeetings = meetings.filter((meeting) => new Date(meeting.ends_at) >= now && meeting.my_response !== "rechazada");
+  const invitations = futureMeetings.filter((meeting) => meeting.my_response === "pendiente");
+
+  return (
+    <ModuleHeader eyebrow="// REVENDEDORES" title="Mi resumen" description="Tus tareas, seguimientos e invitaciones pendientes.">
+      <button type="button" className={btnGhost + " mb-5"} disabled={loading || leadsLoading}
+        onClick={() => { setReload((value) => value + 1); onRefreshLeads(); }}>Actualizar resumen</button>
+      <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <button type="button" className="rounded-xl border border-border bg-card p-5 text-left" onClick={() => onNavigate("tasks")}>
+          <span className="block text-sm text-muted-foreground">Tareas pendientes</span>
+          <span className="mt-2 block text-3xl font-semibold">{loading ? "…" : tasksFailed ? "—" : pendingTasks.length}</span>
+          {!loading && !tasksFailed && <span className="mt-2 block text-sm">{overdueTasks.length} vencidas</span>}
+        </button>
+        <button type="button" className="rounded-xl border border-border bg-card p-5 text-left" onClick={() => onNavigate("agenda")}>
+          <span className="block text-sm text-muted-foreground">Seguimientos para hoy o vencidos</span>
+          <span className="mt-2 block text-3xl font-semibold">{leadsLoading ? "…" : leadsError ? "—" : dueFollowUps.length}</span>
+        </button>
+        <button type="button" className="rounded-xl border border-border bg-card p-5 text-left" onClick={() => onNavigate("agenda")}>
+          <span className="block text-sm text-muted-foreground">Invitaciones por responder</span>
+          <span className="mt-2 block text-3xl font-semibold">{loading ? "…" : meetingsFailed ? "—" : invitations.length}</span>
+        </button>
+        <button type="button" className="rounded-xl border border-border bg-card p-5 text-left" onClick={() => onNavigate("prospects")}>
+          <span className="block text-sm text-muted-foreground">Prospectos en seguimiento</span>
+          <span className="mt-2 block text-3xl font-semibold">{leadsLoading ? "…" : leadsError ? "—" : leads.filter((lead) => lead.can_edit).length}</span>
+        </button>
+      </div>
+      <div className="grid gap-5 lg:grid-cols-2">
+        <section className="rounded-xl border border-border bg-card p-5" aria-labelledby="summary-tasks">
+          <h2 id="summary-tasks" className="mb-4 text-lg font-semibold">Tareas para atender</h2>
+          {loading ? <p role="status">Cargando tareas…</p> : tasksFailed ? <p role="alert">No pudimos cargar las tareas. Actualizá el resumen.</p> : pendingTasks.length === 0 ? <p>No tenés tareas pendientes.</p> : (
+            <ul className="space-y-3">{pendingTasks.slice(0, 5).map((task) => <li key={task.id} className="border-b border-border pb-3 last:border-0">
+              <p className="font-medium [overflow-wrap:anywhere]">{task.title}</p>
+              <p className="text-sm text-muted-foreground">{resellerTaskStatuses[task.status]} · Prioridad {task.priority}</p>
+              <p className="text-sm">Vencimiento {formatDate(task.due_date)}{task.due_date && task.due_date < today ? " · Vencida" : ""}</p>
+            </li>)}</ul>
+          )}
+          <button type="button" className={btnGhost + " mt-4"} onClick={() => onNavigate("tasks")}>Ver mis tareas</button>
+        </section>
+        <section className="rounded-xl border border-border bg-card p-5" aria-labelledby="summary-meetings">
+          <h2 id="summary-meetings" className="mb-4 text-lg font-semibold">Reuniones de este mes e invitaciones pendientes</h2>
+          {loading ? <p role="status">Cargando reuniones…</p> : meetingsFailed ? <p role="alert">No pudimos cargar las reuniones. Actualizá el resumen.</p> : futureMeetings.length === 0 ? <p>No hay reuniones próximas este mes ni invitaciones pendientes.</p> : (
+            <ul className="space-y-3">{futureMeetings.slice(0, 5).map((meeting) => <li key={meeting.id} className="border-b border-border pb-3 last:border-0">
+              <p className="font-medium [overflow-wrap:anywhere]">{meeting.title}</p>
+              <p className="text-sm">{agendaDateFormat.format(new Date(meeting.starts_at))}</p>
+              <p className="text-sm text-muted-foreground">{meeting.my_response ? agendaResponses[meeting.my_response] : "Organizada"}</p>
+            </li>)}</ul>
+          )}
+          <button type="button" className={btnGhost + " mt-4"} onClick={() => onNavigate("agenda")}>Abrir mi agenda</button>
+        </section>
+        <section className="rounded-xl border border-border bg-card p-5 lg:col-span-2" aria-labelledby="summary-follow-ups">
+          <h2 id="summary-follow-ups" className="mb-4 text-lg font-semibold">Próximos seguimientos</h2>
+          {leadsLoading ? <p role="status">Cargando seguimientos…</p> : leadsError ? <p role="alert">{leadsError}</p> : followUps.length === 0 ? <p>No tenés seguimientos con fecha.</p> : (
+            <ul className="space-y-3">{followUps.slice(0, 5).map((lead) => <li key={lead.id} className="flex flex-wrap justify-between gap-2 border-b border-border pb-2 last:border-0">
+              <span className="font-medium [overflow-wrap:anywhere]">{lead.name}</span>
+              <span className="text-sm">{formatDate(lead.next_follow_up)}{lead.next_follow_up! < today ? " · Vencido" : lead.next_follow_up === today ? " · Hoy" : ""}</span>
+            </li>)}</ul>
+          )}
+          <button type="button" className={btnGhost + " mt-4"} onClick={() => onNavigate("prospects")}>Ver mis prospectos</button>
+        </section>
+      </div>
+    </ModuleHeader>
+  );
+}
+
+
+type ResellerTask = {
+  id: string;
+  title: string;
+  description: string | null;
+  status: "pendiente" | "en_curso" | "hecha";
+  priority: string;
+  due_date: string | null;
+  updated_at: string;
+};
+
+type ResellerTaskComment = { id: string; content: string; created_at: string; author_name: string };
+type ResellerTasksDatabase = {
+  public: {
+    Tables: Record<never, never>;
+    Views: Record<never, never>;
+    Functions: {
+      kvant_reseller_tasks: { Args: Record<never, never>; Returns: ResellerTask[] };
+      kvant_reseller_task_status: {
+        Args: { p_id: string; p_expected_updated_at: string; p_status: ResellerTask["status"] };
+        Returns: boolean;
+      };
+      kvant_reseller_task_comments: { Args: { p_task_id: string }; Returns: ResellerTaskComment[] };
+      kvant_reseller_task_comment: {
+        Args: { p_id: string; p_task_id: string; p_content: string }; Returns: string;
+      };
+    };
+  };
+};
+
+const resellerTasksClient = supabase as unknown as SupabaseClient<ResellerTasksDatabase>;
+const resellerTaskStatuses: Record<ResellerTask["status"], string> = {
+  pendiente: "Pendiente", en_curso: "En curso", hecha: "Hecha",
+};
+
+function ResellerTaskComments({ taskId }: { taskId: string }) {
+  const [comments, setComments] = useState<ResellerTaskComment[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [content, setContent] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const lock = useRef(false);
+  const request = useRef<{ content: string; id: string } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setFailed(false);
+    void (async () => {
+      const { data, error } = await resellerTasksClient.rpc("kvant_reseller_task_comments", { p_task_id: taskId });
+      if (!active) return;
+      if (error) setFailed(true);
+      else setComments(data ?? []);
+      setLoading(false);
+    })();
+    return () => { active = false; };
+  }, [taskId, reload]);
+
+  const save = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const text = content.trim();
+    if (!text || lock.current) return;
+    lock.current = true;
+    setSaving(true);
+    setMessage("");
+    try {
+      if (request.current?.content !== text) request.current = { content: text, id: crypto.randomUUID() };
+      const { error } = await resellerTasksClient.rpc("kvant_reseller_task_comment", {
+        p_id: request.current.id, p_task_id: taskId, p_content: text,
+      });
+      if (error) throw error;
+      request.current = null;
+      setContent("");
+      setMessage("Comentario guardado.");
+      setReload((value) => value + 1);
+    } catch {
+      setMessage("No pudimos confirmar el comentario. Actualizá la tarea y volvé a intentar.");
+    } finally {
+      lock.current = false;
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section aria-label="Comentarios de la tarea" className="mt-4 space-y-3 border-t border-border pt-4">
+      <h3 className="font-semibold">Comentarios</h3>
+      {loading ? <p role="status">Cargando comentarios…</p> : failed ? (
+        <p role="alert">No pudimos cargar los comentarios.</p>
+      ) : comments.length === 0 ? <p className="text-sm text-muted-foreground">Todavía no hay comentarios.</p> : (
+        <ul className="space-y-3">
+          {comments.map((comment) => <li key={comment.id} className="rounded-lg border border-border p-3">
+            <p className="text-sm text-muted-foreground">{comment.author_name} · {agendaDateFormat.format(new Date(comment.created_at))}</p>
+            <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{comment.content}</p>
+          </li>)}
+        </ul>
+      )}
+      <button type="button" className={btnGhost} disabled={loading || saving}
+        onClick={() => setReload((value) => value + 1)}>Actualizar comentarios</button>
+      <form onSubmit={save} className="space-y-3">
+        <label className="block text-sm">Nuevo comentario
+          <textarea className={input + " mt-1"} required maxLength={4000} disabled={saving}
+            value={content} onChange={(event) => setContent(event.target.value)} />
+        </label>
+        <button type="submit" className={btn} disabled={saving || !content.trim()}>
+          {saving ? "Guardando…" : "Agregar comentario"}
+        </button>
+        <p role="status" className="text-sm">{message}</p>
+      </form>
+    </section>
+  );
+}
+
+function ResellerTasks() {
+  const [tasks, setTasks] = useState<ResellerTask[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const lock = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setFailed(false);
+    void (async () => {
+      const { data, error: queryError } = await resellerTasksClient.rpc("kvant_reseller_tasks");
+      if (!active) return;
+      if (queryError) setFailed(true);
+      else setTasks(data ?? []);
+      setLoading(false);
+    })();
+    return () => { active = false; };
+  }, [reload]);
+
+  const updateStatus = async (task: ResellerTask, status: ResellerTask["status"]) => {
+    if (lock.current || status === task.status) return;
+    lock.current = true;
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const { data, error: updateError } = await resellerTasksClient.rpc("kvant_reseller_task_status", {
+        p_id: task.id, p_expected_updated_at: task.updated_at, p_status: status,
+      });
+      if (updateError) throw updateError;
+      if (data) setNotice("Estado guardado.");
+      else setError("La tarea cambió o fue reasignada. Revisá la información actualizada.");
+    } catch {
+      setError("No pudimos confirmar el estado. Revisá la información actualizada antes de reintentar.");
+    } finally {
+      setReload((value) => value + 1);
+      lock.current = false;
+      setSaving(false);
+    }
+  };
+
+  return (
+    <ModuleHeader eyebrow="// TAREAS" title="Mis tareas" description="Consultá tus tareas asignadas y compartí el avance con KvantCode.">
+      <button type="button" className={btnGhost + " mb-4"} disabled={loading || saving}
+        onClick={() => setReload((value) => value + 1)}>Actualizar tareas</button>
+      {error && <p role="alert" className="mb-3 text-sm text-red-400">{error}</p>}
+      <p role="status" className="mb-3 text-sm">{notice}</p>
+      {loading && tasks.length === 0 ? <p role="status">Cargando tareas…</p> : failed ? (
+        <p role="alert">No pudimos cargar tus tareas. Volvé a intentar con Actualizar tareas.</p>
+      ) : tasks.length === 0 ? <p>No tenés tareas asignadas.</p> : (
+        <ul className="space-y-4">
+          {tasks.map((task) => <li key={task.id} className="rounded-xl border border-border bg-card p-5 [overflow-wrap:anywhere]">
+            <h2 className="text-lg font-semibold">{task.title}</h2>
+            <p className="mt-2 whitespace-pre-wrap text-sm">{task.description}</p>
+            <p className="my-3 text-sm text-muted-foreground">Prioridad {task.priority} · Vencimiento {formatDate(task.due_date)}</p>
+            <label className="block text-sm">Estado de {task.title}
+              <select className={input + " mt-1 max-w-xs"} value={task.status} disabled={saving || loading}
+                onChange={(event) => void updateStatus(task, event.target.value as ResellerTask["status"])}>
+                {Object.entries(resellerTaskStatuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+            <button type="button" className={btnGhost + " mt-3"} aria-expanded={selected === task.id}
+              onClick={() => setSelected(selected === task.id ? null : task.id)}>
+              {selected === task.id ? "Cerrar comentarios" : "Ver comentarios"}
+            </button>
+            {selected === task.id && <ResellerTaskComments key={task.id} taskId={task.id} />}
+          </li>)}
+        </ul>
+      )}
+    </ModuleHeader>
   );
 }
 
