@@ -1,6 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   useEffect,
+  createContext,
+  useContext,
   useCallback,
   useState,
   useRef,
@@ -14,7 +16,8 @@ import {
   usePasswordRecoveryState,
 } from "@/integrations/supabase/password-recovery";
 import logoIcon from "@/assets/branding/kvantcode-icon-512.png";
-import logoHorizontal from "@/assets/branding/kvantcode-horizontal.png";
+import { LayoutDashboard, Columns3, ListTodo, CalendarDays, Users, UserPlus, Wallet, Activity, Sun, Moon } from "lucide-react";
+import "@/panel.css";
 
 export const Route = createFileRoute("/panel")({
   ssr: false,
@@ -133,7 +136,44 @@ type DashboardData = {
   recentActivity: DashboardActivity[];
 };
 
+type PanelTheme = "light" | "dark";
+const PanelThemeContext = createContext<{ theme: PanelTheme; toggle: () => void }>({ theme: "light", toggle: () => {} });
+
 function PanelPage() {
+  const [theme, setTheme] = useState<PanelTheme>(() => {
+    try { return typeof window !== "undefined" && window.localStorage.getItem("kvant-panel-theme") === "dark" ? "dark" : "light"; }
+    catch { return "light"; }
+  });
+  const toggle = () => setTheme((current) => current === "light" ? "dark" : "light");
+  useEffect(() => {
+    try { window.localStorage.setItem("kvant-panel-theme", theme); } catch { /* El tema sigue funcionando sin almacenamiento. */ }
+  }, [theme]);
+  return <PanelThemeContext.Provider value={{ theme, toggle }}>
+    <div className={"panel-workspace" + (theme === "dark" ? " dark" : "")} data-theme={theme}>
+      <PanelPageContent />
+    </div>
+  </PanelThemeContext.Provider>;
+}
+
+function PanelThemeToggle() {
+  const { theme, toggle } = useContext(PanelThemeContext);
+  const Icon = theme === "light" ? Moon : Sun;
+  return <button type="button" className={btnGhost + " inline-flex items-center gap-2"}
+    onClick={toggle} aria-label={theme === "light" ? "Cambiar a tema oscuro" : "Cambiar a tema claro"}>
+    <Icon size={16} aria-hidden="true" />{theme === "light" ? "Tema oscuro" : "Tema claro"}
+  </button>;
+}
+
+function PanelBrand({ reseller = false }: { reseller?: boolean }) {
+  return <div className="flex items-center gap-3">
+    <span className="panel-brand-icon"><img src={logoIcon} alt="" className="h-9 w-9 object-contain" /></span>
+    <div><span className="block text-xl font-semibold tracking-tight">kvant<span className="text-accent">code</span></span>
+      <span className="block text-xs text-muted-foreground">{reseller ? "Portal de revendedores" : "Espacio de trabajo"}</span>
+    </div>
+  </div>;
+}
+
+function PanelPageContent() {
   const recovery = usePasswordRecoveryState();
 
   const [session, setSession] = useState<Session | null>(null);
@@ -243,6 +283,7 @@ function PanelLogin() {
     <main className="min-h-screen bg-background px-4 py-10 text-foreground">
       <div className="mx-auto flex min-h-[80vh] max-w-md items-center justify-center">
         <div className="w-full rounded-2xl border border-border bg-card p-8 shadow-xl">
+          <div className="mb-5 flex justify-end"><PanelThemeToggle /></div>
           <div className="mb-8 text-center">
             <img
               src={logoIcon}
@@ -408,30 +449,27 @@ function PanelShell({
   };
 
   const menuItems = [
-    { label: "Dashboard" },
-    { label: "Kanban" },
-    { label: "Tareas" },
-    { label: "Agenda" },
-    { label: "Clientes" },
-    { label: "Prospectos" },
-    ...(role === "admin" ? [{ label: "Gastos" }] : []),
-    ...(role === "admin" ? [{ label: "Actividad" }] : []),
+    { label: "Dashboard", title: "Resumen", group: "Tu trabajo", icon: LayoutDashboard },
+    { label: "Tareas", title: "Tareas", group: "Tu trabajo", icon: ListTodo },
+    { label: "Kanban", title: "Tablero Kanban", group: "Tu trabajo", icon: Columns3 },
+    { label: "Agenda", title: "Agenda", group: "Tu trabajo", icon: CalendarDays },
+    { label: "Prospectos", title: "Prospectos", group: "Comercial", icon: UserPlus },
+    { label: "Clientes", title: "Clientes", group: "Comercial", icon: Users },
+    ...(role === "admin" ? [
+      { label: "Gastos", title: "Gastos", group: "Control", icon: Wallet },
+      { label: "Actividad", title: "Actividad", group: "Control", icon: Activity },
+    ] : []),
   ];
-
-  const panelWidth = ["Dashboard", "Kanban", "Tareas"].includes(section) ? "w-full" : "max-w-7xl";
+  const panelWidth = "w-full max-w-[1600px]";
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <header className="border-b border-border bg-card/70 backdrop-blur">
+      <header className="panel-topbar border-b border-border bg-card">
         <div className={"mx-auto flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6 " + panelWidth}>
-          <div className="flex items-center gap-3">
-            <img src={logoHorizontal} alt="kvantcode" className="h-10 w-auto max-w-[190px] object-contain" />
-            <span className="hidden text-xs tracking-wide text-accent sm:inline">
-              // panel interno
-            </span>
-          </div>
+          <PanelBrand />
 
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <PanelThemeToggle />
             <span className="rounded-full border border-border px-3 py-1 text-xs uppercase tracking-wide text-muted-foreground">
               {role}
             </span>
@@ -456,33 +494,30 @@ function PanelShell({
       </header>
 
       <div className={"mx-auto flex " + panelWidth}>
-        <aside className="hidden min-h-[calc(100vh-73px)] w-52 shrink-0 border-r border-border p-4 md:block 2xl:w-60">
-          <nav className="space-y-2">
-            {menuItems.map((item) => {
-              const active = section === item.label;
-              return (
-                <button
-                  key={item.label}
-                  type="button"
-                  onClick={() => setSection(item.label)}
-                  className={`w-full rounded-lg px-4 py-3 text-left text-sm transition ${
-                    active
-                      ? "bg-accent/10 font-medium text-accent"
-                      : "text-muted-foreground hover:bg-accent/5 hover:text-accent"
-                  }`}
-                >
-                  {item.label}
-                </button>
-              );
+        <aside className="hidden w-60 shrink-0 border-r border-border bg-card p-4 md:block">
+          <nav aria-label="Navegación principal" className="sticky top-4 space-y-5">
+            {["Tu trabajo", "Comercial", "Control"].map((group) => {
+              const items = menuItems.filter((item) => item.group === group);
+              if (!items.length) return null;
+              return <div key={group}>
+                <p className="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">{group}</p>
+                <div className="space-y-1">{items.map((item) => {
+                  const Icon = item.icon;
+                  return <button key={item.label} type="button" className="panel-nav-item"
+                    aria-current={section === item.label ? "page" : undefined} onClick={() => setSection(item.label)}>
+                    <Icon size={18} aria-hidden="true" />{item.title}
+                  </button>;
+                })}</div>
+              </div>;
             })}
           </nav>
         </aside>
 
         <main className="min-w-0 flex-1 p-4 sm:p-6 2xl:p-8">
-          <nav aria-label="Secciones del panel" className="mb-6 flex gap-2 overflow-x-auto md:hidden">
+          <nav aria-label="Secciones del panel" className="panel-mobile-nav mb-6 flex gap-2 overflow-x-auto pb-2 md:hidden">
             {menuItems.map((item) => <button type="button" key={item.label} className={btnGhost}
               aria-current={section === item.label ? "page" : undefined}
-              onClick={() => setSection(item.label)}>{item.label}</button>)}
+              onClick={() => setSection(item.label)}>{item.title}</button>)}
           </nav>
           {section === "Kanban" && <TasksModule key="kanban" role={role} userId={userId} initialView="kanban" />}
           {section === "Dashboard" && <Dashboard role={role} userId={userId} />}
@@ -4029,12 +4064,13 @@ function ResellerPortal() {
 
   return (
     <main className="min-h-screen bg-background px-4 py-6 text-foreground sm:px-6">
-      <div className="mx-auto max-w-5xl">
+      <div className="mx-auto max-w-6xl">
         <header className="mb-8 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
-          <img src={logoHorizontal} alt="KvantCode" className="h-10 w-auto max-w-[190px] object-contain" />
-          <button type="button" className={btnGhost} onClick={() => void supabase.auth.signOut()}>Cerrar sesión</button>
+          <PanelBrand reseller />
+          <div className="flex flex-wrap items-center gap-2"><PanelThemeToggle />
+          <button type="button" className={btnGhost} onClick={() => void supabase.auth.signOut()}>Cerrar sesión</button></div>
         </header>
-        <nav aria-label="Portal de revendedores" className="mb-6 flex flex-wrap gap-2">
+        <nav aria-label="Portal de revendedores" className="panel-reseller-nav mb-8 flex flex-wrap gap-2 rounded-xl border border-border bg-card p-2">
           <button type="button" className={btnGhost} aria-current={section === "summary" ? "page" : undefined}
             disabled={form !== null} onClick={() => setSection("summary")}>Resumen</button>
           <button type="button" className={btnGhost} aria-current={section === "prospects" ? "page" : undefined}
