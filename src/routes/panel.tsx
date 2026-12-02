@@ -3998,6 +3998,7 @@ function ResellerLeadForm({ lead, onSaved, onCancel }: {
 }
 
 function ResellerPortal() {
+  const [section, setSection] = useState<"prospects" | "agenda">("prospects");
   const [leads, setLeads] = useState<ResellerLead[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -4031,6 +4032,41 @@ function ResellerPortal() {
           <img src={logoHorizontal} alt="KvantCode" className="h-10 w-auto max-w-[190px] object-contain" />
           <button type="button" className={btnGhost} onClick={() => void supabase.auth.signOut()}>Cerrar sesión</button>
         </header>
+        <nav aria-label="Portal de revendedores" className="mb-6 flex flex-wrap gap-2">
+          <button type="button" className={btnGhost} aria-current={section === "prospects" ? "page" : undefined}
+            onClick={() => setSection("prospects")}>Mis prospectos</button>
+          <button type="button" className={btnGhost} aria-current={section === "agenda" ? "page" : undefined}
+            disabled={form !== null} onClick={() => setSection("agenda")}>Mi agenda</button>
+        </nav>
+        {section === "agenda" ? (
+          <>
+            <section aria-labelledby="reseller-follow-ups" className="mb-8">
+              <h2 id="reseller-follow-ups" className="mb-3 text-xl font-semibold">Seguimientos de prospectos</h2>
+              {loading ? <p role="status">Cargando seguimientos…</p> : error ? <p role="alert">{error}</p> : (
+                <>
+                  {leads.some((lead) => lead.next_follow_up) ? (
+                    <ul className="space-y-2">
+                      {leads.filter((lead) => lead.next_follow_up).sort((a, b) =>
+                        a.next_follow_up!.localeCompare(b.next_follow_up!)).map((lead) => (
+                        <li key={lead.id} className="rounded-xl border border-border bg-card p-4">
+                          <p className="font-medium">{lead.name}</p>
+                          <p className="text-sm text-muted-foreground">{formatDate(lead.next_follow_up)}</p>
+                          <button type="button" className={btnGhost} onClick={() => {
+                            setSection("prospects"); setNotice("");
+                            if (lead.can_edit) setForm(lead);
+                          }}>{lead.can_edit ? "Editar seguimiento" : "Ver prospectos"}</button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : <p className="text-sm text-muted-foreground">No tenés seguimientos con fecha.</p>}
+                </>
+              )}
+              <button type="button" className={btnGhost + " mt-3"} disabled={loading}
+                onClick={() => setReload((value) => value + 1)}>Actualizar seguimientos</button>
+            </section>
+            <AgendaModule role="reseller" />
+          </>
+        ) : (
         <ModuleHeader eyebrow="// REVENDEDORES" title="Mis prospectos"
           description="Registrá oportunidades y compartí el seguimiento con KvantCode."
           actionLabel={form === null ? "Nuevo prospecto" : undefined}
@@ -4073,6 +4109,7 @@ function ResellerPortal() {
             </ul>
           )}
         </ModuleHeader>
+        )}
       </div>
     </main>
   );
@@ -4126,11 +4163,27 @@ const agendaResponses: Record<AgendaResponse, string> = {
 };
 const agendaMonthFormat = new Intl.DateTimeFormat("es-AR", { month: "long", year: "numeric" });
 const agendaDateFormat = new Intl.DateTimeFormat("es-AR", {
-  weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+  day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 });
 
 function agendaMonthStart(date = new Date(), offset = 0) {
   return new Date(date.getFullYear(), date.getMonth() + offset, 1);
+}
+
+function parseAgendaDateTime(dateValue: string, timeValue: string): Date | null {
+  const dateParts = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(dateValue.trim());
+  const timeParts = /^(\d{2}):(\d{2})$/.exec(timeValue.trim());
+  if (!dateParts || !timeParts) return null;
+  const day = Number(dateParts[1]);
+  const month = Number(dateParts[2]);
+  const year = Number(dateParts[3]);
+  const hour = Number(timeParts[1]);
+  const minute = Number(timeParts[2]);
+  if (year < 1000 || hour > 23 || minute > 59) return null;
+  const value = new Date(year, month - 1, day, hour, minute);
+  if (value.getFullYear() !== year || value.getMonth() !== month - 1 ||
+    value.getDate() !== day || value.getHours() !== hour || value.getMinutes() !== minute) return null;
+  return value;
 }
 
 function AgendaCreateForm({ onCreated, onCancel }: {
@@ -4172,10 +4225,18 @@ function AgendaCreateForm({ onCreated, onCancel }: {
     if (saveLock.current || loading || contactsFailed) return;
     const fields = new FormData(event.currentTarget);
     const title = String(fields.get("title") ?? "").trim();
-    const startsAt = new Date(String(fields.get("start") ?? ""));
-    const endsAt = new Date(String(fields.get("end") ?? ""));
-    if (!title || !(endsAt > startsAt) || invitees.length === 0) {
-      setError("Ingresá un título, elegí un final posterior al inicio y seleccioná al menos un invitado.");
+    const startsAt = parseAgendaDateTime(String(fields.get("startDate") ?? ""), String(fields.get("startTime") ?? ""));
+    const endsAt = parseAgendaDateTime(String(fields.get("endDate") ?? ""), String(fields.get("endTime") ?? ""));
+    if (!startsAt || !endsAt) {
+      setError("Ingresá fechas válidas en dd/mm/aaaa y horas en HH:mm (24 horas).");
+      return;
+    }
+    if (!(endsAt > startsAt)) {
+      setError("La fecha y hora de fin deben ser posteriores al inicio.");
+      return;
+    }
+    if (!title || invitees.length === 0) {
+      setError("Ingresá un título y seleccioná al menos un invitado.");
       return;
     }
 
@@ -4226,12 +4287,22 @@ function AgendaCreateForm({ onCreated, onCancel }: {
               <option value="comercial">Comercial</option>
             </select>
           </label>
-          <label className="block text-sm">Inicio
-            <input type="datetime-local" name="start" required className={input + " mt-1"} />
-          </label>
-          <label className="block text-sm">Fin
-            <input type="datetime-local" name="end" required className={input + " mt-1"} />
-          </label>
+          <div className="block text-sm">Inicio
+            <span className="mt-1 grid grid-cols-[minmax(0,1fr)_7rem] gap-2">
+              <input type="text" name="startDate" aria-label="Fecha de inicio (dd/mm/aaaa)" placeholder="dd/mm/aaaa"
+                inputMode="numeric" pattern="[0-9]{2}/[0-9]{2}/[0-9]{4}" maxLength={10} required className={input} />
+              <input type="text" name="startTime" aria-label="Hora de inicio (24 horas)" placeholder="HH:mm"
+                inputMode="numeric" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" maxLength={5} required className={input} />
+            </span>
+          </div>
+          <div className="block text-sm">Fin
+            <span className="mt-1 grid grid-cols-[minmax(0,1fr)_7rem] gap-2">
+              <input type="text" name="endDate" aria-label="Fecha de fin (dd/mm/aaaa)" placeholder="dd/mm/aaaa"
+                inputMode="numeric" pattern="[0-9]{2}/[0-9]{2}/[0-9]{4}" maxLength={10} required className={input} />
+              <input type="text" name="endTime" aria-label="Hora de fin (24 horas)" placeholder="HH:mm"
+                inputMode="numeric" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" maxLength={5} required className={input} />
+            </span>
+          </div>
         </div>
         <label className="block text-sm">Lugar, enlace o detalles
           <textarea name="details" maxLength={4000} className={input + " mt-1 min-h-20"} />
@@ -4275,7 +4346,7 @@ function AgendaCreateForm({ onCreated, onCancel }: {
   );
 }
 
-function AgendaModule({ role }: { role: PanelRole }) {
+function AgendaModule({ role }: { role: PanelRole | "reseller" }) {
   const [month, setMonth] = useState(() => agendaMonthStart());
   const [meetings, setMeetings] = useState<AgendaMeeting[]>([]);
   const [loading, setLoading] = useState(true);
