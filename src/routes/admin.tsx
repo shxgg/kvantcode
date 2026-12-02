@@ -8,7 +8,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { mergeContent, type SiteContent } from "@/content/site";
-import logoHorizontal from "@/assets/branding/kvantcode-horizontal.png";
+import { PanelAppearance, PanelBrand, PanelThemeToggle } from "@/panel-appearance";
 
 export const Route = createFileRoute("/admin")({
   ssr: false,
@@ -35,6 +35,10 @@ const btnGhost =
   "rounded-lg border border-border px-4 py-2 text-sm text-muted-foreground hover:border-accent hover:text-accent";
 
 function AdminPage() {
+  return <PanelAppearance><AdminPageContent /></PanelAppearance>;
+}
+
+function AdminPageContent() {
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -90,17 +94,15 @@ function AdminPage() {
   return (
     <div className="min-h-screen">
       <header className="border-b border-border bg-card/40">
-        <div className="mx-auto flex max-w-4xl items-center justify-between px-5 py-4">
+        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-4 px-5 py-4">
           <Link
             to="/"
             className="inline-flex items-center gap-3"
           >
-            <img src={logoHorizontal} alt="kvantcode" className="h-9 w-auto max-w-[190px] object-contain" />
-            <span className="ml-2 text-sm font-normal text-muted-foreground">
-              // panel
-            </span>
+            <PanelBrand subtitle="Administración del sitio" />
           </Link>
 
+          <div className="flex flex-wrap items-center gap-3"><PanelThemeToggle />
           {session && !blocked && (
             <div className="flex items-center gap-3">
               {isAdmin && (
@@ -116,7 +118,7 @@ function AdminPage() {
                 Cerrar sesión
               </button>
             </div>
-          )}
+          )}</div>
         </div>
       </header>
 
@@ -692,3 +694,4 @@ function Field({
     </label>
   );
 }
+
